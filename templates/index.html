@@ -42,6 +42,17 @@ section { background: var(--panel); border: 1px solid var(--line); border-radius
 .plate td.fresh { outline: 3px solid var(--fresh); outline-offset: -3px; }
 .plate tr.done td { border-color: var(--ok); }
 .plate tr.done td:not(:empty) { background: var(--ok); color: #fff; }
+.replay { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center;
+          background: var(--fresh); color: #1f2421; padding: 8px 12px; border-radius: 8px; margin-bottom: 16px; }
+.replay a { color: inherit; font-weight: 600; margin-left: 12px; }
+.timeline { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.timeline li { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; padding: 6px 8px; border-bottom: 1px solid var(--line); border-radius: 6px; }
+.timeline li.current { background: color-mix(in srgb, var(--fresh) 25%, transparent); }
+.timeline a { color: inherit; text-decoration: none; display: flex; gap: 14px; }
+.timeline a:hover .balls { text-decoration: underline; }
+.timeline time { color: var(--muted); min-width: 92px; font-variant-numeric: tabular-nums; }
+.timeline .balls { font-weight: 700; font-variant-numeric: tabular-nums; }
+.timeline .who { color: var(--muted); font-size: 13px; }
 .log { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .log li { padding: 4px 0; border-bottom: 1px solid var(--line); }
 .log time { color: var(--muted); margin-right: 10px; font-variant-numeric: tabular-nums; }

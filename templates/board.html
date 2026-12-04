@@ -1,8 +1,18 @@
-<div id="board" hx-get="/board" hx-trigger="every 30s" hx-swap="outerHTML">
+<div id="board"{% if b.replay.is_none() %} hx-get="/board" hx-trigger="every 30s" hx-swap="outerHTML"{% endif %}>
 <header>
   <h1>Julebanko</h1>
   <span class="meta">{{ b.count }} tal trukket · sidst tjekket {{ b.last_check }}{% if !b.latest.is_empty() %} · nyeste: {{ b.latest }}{% endif %}</span>
 </header>
+{% if let Some(r) = b.replay %}
+<nav class="replay">
+  <span>Afspilning: trækning <b>{{ r.at }}</b> af {{ r.total }} ({{ r.date }})</span>
+  <span>
+    {% if let Some(p) = r.prev %}<a href="/?at={{ p }}" hx-get="/board?at={{ p }}" hx-target="#board" hx-swap="outerHTML" hx-push-url="/?at={{ p }}">‹ forrige</a>{% endif %}
+    {% if let Some(n) = r.next %}<a href="/?at={{ n }}" hx-get="/board?at={{ n }}" hx-target="#board" hx-swap="outerHTML" hx-push-url="/?at={{ n }}">næste ›</a>{% endif %}
+    <a href="/" hx-get="/board" hx-target="#board" hx-swap="outerHTML" hx-push-url="/">live</a>
+  </span>
+</nav>
+{% endif %}
 {% if b.site_down %}<div class="alert">Banko-siden svarer ikke lige nu. Tallene herunder er fra sidste tjek.</div>{% endif %}
 
 <section>
@@ -41,10 +51,30 @@
 </section>
 {% endfor %}
 
+{% if !b.timeline.is_empty() %}
+<section>
+  <h2>Tidslinje</h2>
+  <ol class="timeline">
+  {% for d in b.timeline %}
+    <li{% if d.current %} class="current"{% endif %}>
+      <a href="/?at={{ d.at }}" hx-get="/board?at={{ d.at }}" hx-target="#board" hx-swap="outerHTML" hx-push-url="/?at={{ d.at }}">
+        <time>{{ d.date }}{% if !d.time.is_empty() %} {{ d.time }}{% endif %}</time>
+        <span class="balls">{{ d.numbers }}</span>
+      </a>
+      {% if !d.hits.is_empty() %}<span class="who">{{ d.hits }}</span>{% endif %}
+      {% for w in d.wins %}<span class="tag won">{{ w }}</span> {% endfor %}
+    </li>
+  {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+{% if b.replay.is_none() %}
 <section>
   <h2>Log</h2>
   <ul class="log">
   {% for e in b.events %}<li><time>{{ e.0 }}</time>{{ e.1 }}</li>{% else %}<li>Intet endnu.</li>{% endfor %}
   </ul>
 </section>
+{% endif %}
 </div>

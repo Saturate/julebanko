@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 use askama::Template;
 use axum::{
     Router,
-    extract::State,
+    extract::{Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
     routing::get,
@@ -53,8 +53,18 @@ struct Store {
     last_check: Option<DateTime<Utc>>,
     #[serde(default)]
     events: Vec<Event>,
+    #[serde(default)]
+    draws: Vec<Draw>,
     #[serde(skip)]
     failing_claims: Vec<(String, String)>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+struct Draw {
+    date: String,
+    numbers: Vec<u8>,
+    #[serde(default)]
+    seen_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -71,9 +81,8 @@ struct App {
     dry_run: bool,
 }
 
-fn parse_drawn(html: &str) -> Vec<u8> {
-    let mut out: Vec<u8> = html
-        .split(r#"<div class="ball">"#)
+fn balls(html: &str) -> Vec<u8> {
+    html.split(r#"<div class="ball">"#)
         .skip(1)
         .filter_map(|s| {
             s.trim_start()
@@ -83,6 +92,44 @@ fn parse_drawn(html: &str) -> Vec<u8> {
                 .ok()
         })
         .filter(|n| (1..=90).contains(n))
+        .collect()
+}
+
+fn parse_drawn(html: &str) -> Vec<u8> {
+    let mut out = balls(html);
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+fn parse_draws(html: &str) -> Vec<Draw> {
+    let mut draws: Vec<Draw> = html
+        .split(r#"class="row ball-row""#)
+        .skip(1)
+        .filter_map(|chunk| {
+            let label = chunk.split("<strong>").nth(1)?.split("</strong>").next()?;
+            let date = label
+                .trim()
+                .trim_start_matches("d.")
+                .trim_end_matches(':')
+                .trim()
+                .to_owned();
+            let numbers = balls(chunk);
+            (!date.is_empty() && !numbers.is_empty()).then_some(Draw {
+                date,
+                numbers,
+                seen_at: None,
+            })
+        })
+        .collect();
+    draws.reverse();
+    draws
+}
+
+fn union(draws: &[Draw]) -> Vec<u8> {
+    let mut out: Vec<u8> = draws
+        .iter()
+        .flat_map(|d| d.numbers.iter().copied())
         .collect();
     out.sort_unstable();
     out.dedup();
@@ -210,7 +257,7 @@ impl App {
         Ok(page.contains(&player.name))
     }
 
-    async fn fetch_drawn(&self) -> Result<Vec<u8>, String> {
+    async fn fetch_drawn(&self) -> Result<(Vec<u8>, Vec<Draw>), String> {
         let resp = self
             .http
             .get(&self.cfg.site)
@@ -225,7 +272,7 @@ impl App {
         if drawn.is_empty() {
             return Err("no numbers found on page; layout changed?".into());
         }
-        Ok(drawn)
+        Ok((drawn, parse_draws(&html)))
     }
 
     async fn check(&self) {
@@ -233,7 +280,7 @@ impl App {
         let mut store = self.store.write().await;
         store.last_check = Some(Utc::now());
 
-        let drawn = match fetched {
+        let (drawn, draws) = match fetched {
             Ok(d) => d,
             Err(e) => {
                 if !store.fetch_error {
@@ -286,6 +333,22 @@ impl App {
             store.latest = new.clone();
             Self::log(&mut store, format!("Nye tal: {}", join(&new)));
         }
+        let now = Utc::now();
+        let first_run = store.drawn.is_empty();
+        store.draws = draws
+            .into_iter()
+            .map(|mut d| {
+                d.seen_at = store
+                    .draws
+                    .iter()
+                    .find(|o| o.date == d.date && o.numbers == d.numbers)
+                    .and_then(|o| o.seen_at)
+                    .or_else(|| {
+                        (!first_run && d.numbers.iter().any(|n| new.contains(n))).then_some(now)
+                    });
+                d
+            })
+            .collect();
         store.drawn = drawn.clone();
 
         for player in &self.cfg.players {
@@ -430,7 +493,32 @@ struct PlayerView {
     plates: Vec<PlateView>,
 }
 
+struct DrawView {
+    at: usize,
+    date: String,
+    time: String,
+    numbers: String,
+    hits: String,
+    wins: Vec<String>,
+    current: bool,
+}
+
+struct Replay {
+    at: usize,
+    total: usize,
+    date: String,
+    prev: Option<usize>,
+    next: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct At {
+    at: Option<usize>,
+}
+
 struct BoardView {
+    replay: Option<Replay>,
+    timeline: Vec<DrawView>,
     players: Vec<PlayerView>,
     numbers: Vec<Vec<Cell>>,
     count: usize,
@@ -452,13 +540,62 @@ struct BoardPartial<'a> {
     b: &'a BoardView,
 }
 
-async fn build_view(app: &App) -> BoardView {
+fn timeline(players: &[Player], draws: &[Draw], current: usize) -> Vec<DrawView> {
+    draws
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let before = union(&draws[..i]);
+            let after = union(&draws[..=i]);
+            let hits = players
+                .iter()
+                .filter_map(|p| {
+                    let n = d
+                        .numbers
+                        .iter()
+                        .filter(|n| p.plates.values().flatten().flatten().any(|x| x == *n))
+                        .count();
+                    (n > 0).then(|| format!("{} {n}", p.name))
+                })
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let wins = players
+                .iter()
+                .filter_map(|p| {
+                    let (was, now) = (full_rows(&p.plates, &before), full_rows(&p.plates, &after));
+                    (now > was).then(|| format!("{}: {}", p.name, LEVELS[now.min(3) - 1]))
+                })
+                .collect();
+            DrawView {
+                at: i + 1,
+                date: d.date.clone(),
+                time: d
+                    .seen_at
+                    .map(|t| t.with_timezone(&Copenhagen).format("%H:%M").to_string())
+                    .unwrap_or_default(),
+                numbers: join(&d.numbers),
+                hits,
+                wins,
+                current: i + 1 == current,
+            }
+        })
+        .rev()
+        .collect()
+}
+
+async fn build_view(app: &App, at: Option<usize>) -> BoardView {
     let store = app.store.read().await;
-    let drawn = &store.drawn;
+    let total = store.draws.len();
+    let at = at.filter(|&a| a >= 1 && a < total);
+    let (drawn, latest) = match at {
+        Some(a) => (union(&store.draws[..a]), store.draws[a - 1].numbers.clone()),
+        None => (store.drawn.clone(), store.latest.clone()),
+    };
+    let drawn = &drawn;
     let cell = |n: u8| Cell {
         n,
         hit: n != 0 && drawn.contains(&n),
-        fresh: n != 0 && store.latest.contains(&n),
+        fresh: n != 0 && latest.contains(&n),
     };
 
     let players = app
@@ -468,7 +605,11 @@ async fn build_view(app: &App) -> BoardView {
         .map(|p| PlayerView {
             name: p.name.clone(),
             auto_claim: p.auto_claim,
-            claimed: store.claimed.get(&p.name).cloned().unwrap_or_default(),
+            claimed: if at.is_some() {
+                Vec::new()
+            } else {
+                store.claimed.get(&p.name).cloned().unwrap_or_default()
+            },
             closest: closest_rows(&p.plates, drawn)
                 .into_iter()
                 .take(3)
@@ -506,12 +647,20 @@ async fn build_view(app: &App) -> BoardView {
         .collect();
 
     BoardView {
+        replay: at.map(|a| Replay {
+            at: a,
+            total,
+            date: store.draws[a - 1].date.clone(),
+            prev: (a > 1).then(|| a - 1),
+            next: (a + 1 < total).then(|| a + 1),
+        }),
+        timeline: timeline(&app.cfg.players, &store.draws, at.unwrap_or(total)),
         players,
         numbers: (0..9u8)
             .map(|r| (1..=10u8).map(|c| cell(r * 10 + c)).collect())
             .collect(),
         count: drawn.len(),
-        latest: join(&store.latest),
+        latest: join(&latest),
         last_check: store
             .last_check
             .map(local_time)
@@ -534,16 +683,17 @@ fn render(t: Result<String, askama::Error>) -> Response {
     }
 }
 
-async fn index(State(app): State<Arc<App>>) -> Response {
-    let view = build_view(&app).await;
+async fn index(State(app): State<Arc<App>>, Query(q): Query<At>) -> Response {
+    let view = build_view(&app, q.at).await;
     render(IndexPage { b: &view }.render())
 }
 
-async fn board(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+async fn board(State(app): State<Arc<App>>, Query(q): Query<At>, headers: HeaderMap) -> Response {
     if !headers.contains_key("hx-request") {
-        return Redirect::to("/").into_response();
+        let to = q.at.map_or_else(|| "/".to_owned(), |a| format!("/?at={a}"));
+        return Redirect::to(&to).into_response();
     }
-    let view = build_view(&app).await;
+    let view = build_view(&app, q.at).await;
     render(BoardPartial { b: &view }.render())
 }
 
@@ -649,6 +799,26 @@ mod tests {
             23
         </div><div class="ball-table-cell">10</div><div class="ball"> 5 </div><div class="ball">23</div>"#;
         assert_eq!(parse_drawn(html), vec![5, 23]);
+    }
+
+    #[test]
+    fn parses_draws_oldest_first_and_skips_undated_today_row() {
+        let html = r#"
+            <div class="row ball-row"><div class="ball">40</div><div class="ball">73</div></div>
+            <div class="row ball-row"><div class="col-xs-2"><strong>
+                d. 4 Dec. :
+            </strong></div><div class="ball">
+                40
+            </div><div class="ball">73</div></div>
+            <div class="row ball-row"><div class="col-xs-2"><strong>d. 3 Dec. :</strong></div>
+            <div class="ball">82</div></div>
+            <div class="ball-table-cell">10</div>"#;
+        let draws = parse_draws(html);
+        let got: Vec<(&str, &[u8])> = draws
+            .iter()
+            .map(|d| (d.date.as_str(), d.numbers.as_slice()))
+            .collect();
+        assert_eq!(got, vec![("3 Dec.", &[82][..]), ("4 Dec.", &[40, 73][..])]);
     }
 
     #[test]
