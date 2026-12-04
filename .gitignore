@@ -1,0 +1,8 @@
+/target
+config.json
+state.json
+*.tmp
+*.log
+__pycache__/
+banko.py
+dk.norriq.banko.plist

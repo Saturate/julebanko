@@ -1,0 +1,14 @@
+{
+  "site": "https://your-banko-site.example/",
+  "players": [
+    {
+      "name": "Navn som det skal stå på banko-siden",
+      "ntfy": "https://ntfy.sh/your-secret-topic",
+      "auto_claim": false,
+      "claimed": [],
+      "plates": {
+        "A": [[1, 12, 23, 45, 67], [5, 18, 34, 56, 81], [9, 27, 49, 72, 90]]
+      }
+    }
+  ]
+}

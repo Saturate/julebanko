@@ -1,0 +1,50 @@
+<div id="board" hx-get="/board" hx-trigger="every 30s" hx-swap="outerHTML">
+<header>
+  <h1>Julebanko</h1>
+  <span class="meta">{{ b.count }} tal trukket · sidst tjekket {{ b.last_check }}{% if !b.latest.is_empty() %} · nyeste: {{ b.latest }}{% endif %}</span>
+</header>
+{% if b.site_down %}<div class="alert">Banko-siden svarer ikke lige nu. Tallene herunder er fra sidste tjek.</div>{% endif %}
+
+<section>
+  <h2>Trukne tal</h2>
+  <div class="numbers">
+  {% for row in b.numbers %}{% for c in row %}<div class="n{% if c.hit %} hit{% endif %}{% if c.fresh %} fresh{% endif %}">{{ c.n }}</div>{% endfor %}{% endfor %}
+  </div>
+</section>
+
+{% for p in b.players %}
+<section>
+  <div class="player-head">
+    <h2>{{ p.name }}</h2>
+    <span>
+      {% for c in p.claimed %}<span class="tag won">{{ c }}</span> {% endfor %}
+      <span class="tag">{% if p.auto_claim %}auto-registrering{% else %}kun besked{% endif %}</span>
+    </span>
+  </div>
+  <ul class="hints">
+  {% for h in p.closest %}<li>{{ h.label }}: mangler <b>{{ h.count }}</b> ({{ h.missing }})</li>{% endfor %}
+  </ul>
+  <div class="plates">
+  {% for pl in p.plates %}
+    <div class="plate">
+      <h3>Plade {{ pl.name }}{% if pl.done_rows > 0 %} · {{ pl.done_rows }} rækker{% endif %}</h3>
+      <table>
+      {% for row in pl.rows %}
+        <tr{% if row.done %} class="done"{% endif %}>
+        {% for c in row.cells %}<td class="{% if c.hit %}hit{% endif %}{% if c.fresh %} fresh{% endif %}">{% if c.n != 0 %}{{ c.n }}{% endif %}</td>{% endfor %}
+        </tr>
+      {% endfor %}
+      </table>
+    </div>
+  {% endfor %}
+  </div>
+</section>
+{% endfor %}
+
+<section>
+  <h2>Log</h2>
+  <ul class="log">
+  {% for e in b.events %}<li><time>{{ e.0 }}</time>{{ e.1 }}</li>{% else %}<li>Intet endnu.</li>{% endfor %}
+  </ul>
+</section>
+</div>
